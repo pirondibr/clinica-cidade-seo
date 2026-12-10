@@ -17,30 +17,9 @@ EXAMES_JSON = BASE / "lista_exames.json"
 EXAMES_PLAN_XLSX = BASE / "exames_por_cidade_pendentes.xlsx"
 EXAMES_CRIADOS = True  # 38 cidades × 31 exames já gerados
 
-# Especialidades removidas da tabela da unidade (ficam na lista em vermelho).
-INDAIATUBA_REMOVIDAS = {
-    "gastro",
-    "gastroenterologista",
-    "gastroenterologia",
-    "neurologia",
-    "neurologista",
-    "nefrologista",
-    "mastologia",
-    "mastologista",
-    "nutricionista",
-    "pediatria",
-    "pediatra",
-    "psicologia",
-    "psicologo",
-    "neuropsicologia",
-    "neuropsicologo",
-    "proctologista",
-}
-INDAIATUBA_EXTRA_REMOVIDAS = [
-    ("Mastologia", {"mastologia", "mastologista"}),
-    ("Pediatria", {"pediatria", "pediatra"}),
-    ("Neuropsicologia", {"neuropsicologia", "neuropsicologo"}),
-]
+# Indaiatuba: páginas SEO existem — não marcar como removidas.
+INDAIATUBA_REMOVIDAS: set[str] = set()
+INDAIATUBA_EXTRA_REMOVIDAS: list[tuple[str, set[str], str]] = []
 
 # Especialidades adicionadas só em Campinas (fora do padrão das outras unidades).
 CAMPINAS_ADICIONADAS = [
@@ -172,8 +151,16 @@ def save_exames_plan(cidades_ok: list[dict], exames: list[dict]) -> None:
     wb.save(EXAMES_PLAN_XLSX)
 
 
+def centro_url(page_slug: str) -> str:
+    """Padrão das páginas SEO: /centro/{especialidade|exame}-em-{cidade}/"""
+    slug = (page_slug or "").strip().strip("/")
+    if not slug:
+        return ""
+    return f"https://www.clinicadacidade.com.br/centro/{slug}/"
+
+
 def chip_esp(label: str, link: str = "", kind: str = "ok") -> str:
-    """kind: ok | removed | added"""
+    """kind: ok | removed | added — sempre linka quando houver URL."""
     cls = "chip"
     title = ""
     if kind == "removed":
@@ -183,7 +170,7 @@ def chip_esp(label: str, link: str = "", kind: str = "ok") -> str:
         cls += " chip-add"
         title = ' title="Adicionada fora do padrão das outras unidades"'
     safe = html.escape(label)
-    if link and kind != "removed":
+    if link:
         return (
             f'<a class="{cls}" href="{html.escape(link)}" target="_blank" '
             f'rel="noopener"{title}>{safe}</a>'
@@ -277,13 +264,20 @@ def main() -> Path:
             if exemplo
             else html.escape(cidade)
         )
+        city_slug = slugify_city(cidade)
         chips = []
         labels_present = set()
         for r in rows_esp:
             esp = str(r.get("especialidade") or "").strip()
             link = str(r.get("url") or "").strip()
+            slug = str(r.get("slug") or "").strip()
             if not esp:
                 continue
+            if not link:
+                if slug:
+                    link = centro_url(slug)
+                else:
+                    link = centro_url(f"{slugify_city(esp)}-em-{city_slug}")
             labels_present.add(norm_label(esp))
             kind_chip = "ok"
             if cidade == "Indaiatuba" and match_any(esp, INDAIATUBA_REMOVIDAS):
@@ -297,21 +291,20 @@ def main() -> Path:
             chips.append(chip_esp(esp, link, kind_chip))
 
         if cidade == "Indaiatuba":
-            for extra, aliases in INDAIATUBA_EXTRA_REMOVIDAS:
+            for extra, aliases, page_slug in INDAIATUBA_EXTRA_REMOVIDAS:
                 if not (labels_present & aliases):
-                    chips.append(chip_esp(extra, "", "removed"))
+                    link = centro_url(f"{page_slug}-em-indaiatuba")
+                    chips.append(chip_esp(extra, link, "removed"))
                     labels_present.add(norm_label(extra))
         if cidade == "Campinas":
             for label, slug in CAMPINAS_ADICIONADAS:
                 if norm_label(label) not in labels_present:
-                    link = f"https://www.clinicadacidade.com.br/centro/{slug}/"
-                    chips.append(chip_esp(label, link, "added"))
+                    chips.append(chip_esp(label, centro_url(slug), "added"))
                     labels_present.add(norm_label(label))
         if cidade == "Juazeiro do Norte":
             for label, slug in JUAZEIRO_EXTRA_ATIVAS:
                 if norm_label(label) not in labels_present:
-                    link = f"https://www.clinicadacidade.com.br/centro/{slug}/"
-                    chips.append(chip_esp(label, link, "ok"))
+                    chips.append(chip_esp(label, centro_url(slug), "ok"))
                     labels_present.add(norm_label(label))
 
         # Ordena chips pelo texto visível
@@ -359,7 +352,7 @@ def main() -> Path:
             nome = str(ex.get("nome") or "")
             exam_slug = str(ex.get("slug") or "")
             if EXAMES_CRIADOS and exam_slug:
-                page = f"https://www.clinicadacidade.com.br/centro/{exam_slug}-em-{city_slug}/"
+                page = centro_url(f"{exam_slug}-em-{city_slug}")
                 chips.append(
                     f'<a class="chip" href="{html.escape(page)}" target="_blank" rel="noopener" title="Criado">{html.escape(nome)}</a>'
                 )
@@ -434,10 +427,11 @@ def main() -> Path:
   .pend {{ background: #ffedd5; color: #b45309; }}
   .warn {{ background: #e2e8f0; color: #334155; }}
   .chips {{ display: flex; flex-wrap: wrap; gap: 6px; }}
-  .chip {{ display: inline-block; padding: 4px 10px; border-radius: 999px; background: #ecf5f3; color: #0f766e; font-size: 12px; font-weight: 600; text-decoration: none; border: 1px solid #cfe3df; }}
+  .chip {{ display: inline-block; padding: 4px 10px; border-radius: 999px; background: #ecf5f3; color: #0f766e; font-size: 12px; font-weight: 600; text-decoration: none; border: 1px solid #cfe3df; cursor: pointer; }}
   a.chip:hover {{ background: #0f766e; color: #fff; border-color: #0f766e; }}
   .chip-pend {{ background: #fff7ed; color: #c2410c; border-color: #fed7aa; }}
   .chip-removido {{ background: #fee2e2; color: #b91c1c; border-color: #fecaca; text-decoration: line-through; }}
+  a.chip-removido:hover {{ background: #b91c1c; color: #fff; border-color: #b91c1c; text-decoration: line-through; }}
   .chip-add {{ background: #ede9fe; color: #5b21b6; border-color: #ddd6fe; }}
   a.chip-add:hover {{ background: #5b21b6; color: #fff; border-color: #5b21b6; }}
   .note {{ background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; border-radius: 10px; padding: 12px 14px; font-size: 13px; margin: 0 0 14px; }}
@@ -509,7 +503,7 @@ def main() -> Path:
 
   <section id="panel-exames" class="panel">
   <div class="note {'note-ok' if EXAMES_CRIADOS else ''}">
-    {"Exames <b>criados</b> por cidade (31 × 38 = 1178 páginas). Links apontam para /centro/{{slug}}-em-{{cidade}}/." if EXAMES_CRIADOS else "Exames ainda <b>não criados</b> por cidade — só registrados para a fila de criação."}
+    {f"Exames <b>criados</b> por cidade ({n_exames} × {n_cidades_ok} = {n_paginas_exames} páginas). Links apontam para /centro/{{slug}}-em-{{cidade}}/." if EXAMES_CRIADOS else "Exames ainda <b>não criados</b> por cidade — só registrados para a fila de criação."}
     Catálogo de <a href="https://www.clinicadacidade.com.br/exames/" target="_blank" rel="noopener">clinicadacidade.com.br/exames</a>.
   </div>
   <div class="cards">
