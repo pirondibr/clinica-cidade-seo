@@ -159,6 +159,39 @@ def centro_url(page_slug: str) -> str:
     return f"https://www.clinicadacidade.com.br/centro/{slug}/"
 
 
+NOVOS_IMPORT = BASE / "Cidades Criadas" / "importacao especialidades e exames novos.xlsx"
+
+
+def load_paginas_novas() -> tuple[list[dict], dict[str, list[dict]]]:
+    """Especialidades e exames extras, fora do catálogo padrão."""
+    especialidades: list[dict] = []
+    exames_extra: dict[str, list[dict]] = defaultdict(list)
+    if not NOVOS_IMPORT.exists():
+        return especialidades, exames_extra
+    for row in load_sheet(NOVOS_IMPORT, "Centros"):
+        cidade = str(row.get("cidade") or "").strip()
+        nome = str(row.get("segmentos") or row.get("segmento_principal") or "").strip()
+        slug = str(row.get("slug") or "").strip()
+        if not cidade or not nome or not slug:
+            continue
+        cta = str(row.get("cta_final_titulo") or "").lower()
+        heading = str(row.get("titulo_texto_segmento") or "").lower()
+        is_exam = "exame" in cta or "no exame de" in heading
+        item = {
+            "cidade": cidade,
+            "especialidade": nome,
+            "nome": nome,
+            "title": str(row.get("title") or f"{nome} em {cidade}"),
+            "slug": slug,
+            "url": centro_url(slug),
+        }
+        if is_exam:
+            exames_extra[cidade].append(item)
+        else:
+            especialidades.append(item)
+    return especialidades, exames_extra
+
+
 def chip_esp(label: str, link: str = "", kind: str = "ok") -> str:
     """kind: ok | removed | added — sempre linka quando houver URL."""
     cls = "chip"
@@ -197,6 +230,14 @@ def main() -> Path:
     cidades = load_sheet(BASE / "lista_cidades_estados.xlsx", "Cidades")
     urls = load_sheet(BASE / "lista_todas_urls.xlsx", "URLs")
     exames = load_exames()
+    novos_esp, exames_extra = load_paginas_novas()
+    novos_esp_slugs = {row["slug"] for row in novos_esp}
+    have_slugs = {str(r.get("slug") or "").strip() for r in urls}
+    for row in novos_esp:
+        if row["slug"] in have_slugs:
+            continue
+        urls.append(row)
+        have_slugs.add(row["slug"])
 
     paginas_esp = Counter(str(r.get("cidade") or "").strip() for r in urls)
     por_cidade: dict[str, list[dict]] = defaultdict(list)
@@ -212,7 +253,9 @@ def main() -> Path:
     cidades_ok = [r for r in cidades if status_kind(str(r.get("Status SEO") or "")) == "ok"]
     n_exames = len(exames)
     n_cidades_ok = len(cidades_ok)
-    n_paginas_exames = n_exames * n_cidades_ok if EXAMES_CRIADOS else 0
+    n_exames_extra = sum(len(exames_extra.get(str(r.get("Cidade") or ""), [])) for r in cidades_ok)
+    n_paginas_catalogo = n_exames * n_cidades_ok if EXAMES_CRIADOS else 0
+    n_paginas_exames = n_paginas_catalogo + n_exames_extra if EXAMES_CRIADOS else 0
     total_paginas_esp = sum(paginas_esp.values())
     total_paginas = total_paginas_esp + n_paginas_exames
     generated = datetime.now().strftime("%d/%m/%Y %H:%M")
@@ -231,6 +274,8 @@ def main() -> Path:
         kind = status_kind(status)
         n_esp = paginas_esp.get(cidade, 0)
         n_exam = n_exames if (kind == "ok" and EXAMES_CRIADOS) else 0
+        if kind == "ok":
+            n_exam += len(exames_extra.get(cidade, []))
         n_pag = n_esp + n_exam
         pag_txt = str(n_pag) if n_pag else "—"
         cidade_link = (
@@ -279,7 +324,7 @@ def main() -> Path:
                 else:
                     link = centro_url(f"{slugify_city(esp)}-em-{city_slug}")
             labels_present.add(norm_label(esp))
-            kind_chip = "ok"
+            kind_chip = "added" if slug in novos_esp_slugs else "ok"
             if cidade == "Indaiatuba" and match_any(esp, INDAIATUBA_REMOVIDAS):
                 kind_chip = "removed"
             elif cidade == "Campinas" and match_any(
@@ -360,8 +405,19 @@ def main() -> Path:
                 chips.append(
                     f'<span class="chip chip-pend" title="Pendente de criação">{html.escape(nome)}</span>'
                 )
+        extras = sorted(exames_extra.get(cidade, []), key=lambda item: item["nome"].lower())
+        for item in extras:
+            chips.append(
+                f'<a class="chip chip-add" href="{html.escape(item["url"])}" target="_blank" '
+                f'rel="noopener" title="Exame adicional">{html.escape(item["nome"])}</a>'
+            )
+        n_city = (n_exames if EXAMES_CRIADOS else 0) + len(extras)
         search_blob = html.escape(
-            " ".join([cidade, uf] + [str(e.get("nome") or "") for e in exames]).lower()
+            " ".join(
+                [cidade, uf]
+                + [str(e.get("nome") or "") for e in exames]
+                + [item["nome"] for item in extras]
+            ).lower()
         )
         if EXAMES_CRIADOS:
             status_cell = '<span class="badge ok">Criado</span>'
@@ -373,9 +429,9 @@ def main() -> Path:
             f"""<tr data-search="{search_blob}">
   <td class="cidade" data-sort="{html.escape(cidade)}">{cidade_link}</td>
   <td data-sort="{html.escape(uf)}">{html.escape(uf)}</td>
-  <td class="num" data-sort="{n_exames}">{n_exames}</td>
+  <td class="num" data-sort="{n_city}">{n_city}</td>
   <td data-sort="{status_sort}">{status_cell}</td>
-  <td data-sort="{n_exames}"><div class="chips">{''.join(chips)}</div></td>
+  <td data-sort="{n_city}"><div class="chips">{''.join(chips)}</div></td>
 </tr>"""
         )
 
@@ -503,7 +559,7 @@ def main() -> Path:
 
   <section id="panel-exames" class="panel">
   <div class="note {'note-ok' if EXAMES_CRIADOS else ''}">
-    {f"Exames <b>criados</b> por cidade ({n_exames} × {n_cidades_ok} = {n_paginas_exames} páginas). Links apontam para /centro/{{slug}}-em-{{cidade}}/." if EXAMES_CRIADOS else "Exames ainda <b>não criados</b> por cidade — só registrados para a fila de criação."}
+    {f"Exames <b>criados</b>: catálogo de {n_exames} × {n_cidades_ok} = {n_paginas_catalogo}, mais {n_exames_extra} exames adicionais. Total: {n_paginas_exames} páginas." if EXAMES_CRIADOS else "Exames ainda <b>não criados</b> por cidade — só registrados para a fila de criação."}
     Catálogo de <a href="https://www.clinicadacidade.com.br/exames/" target="_blank" rel="noopener">clinicadacidade.com.br/exames</a>.
   </div>
   <div class="cards">
@@ -515,6 +571,10 @@ def main() -> Path:
   <div class="catalog">
     <h3>Catálogo de exames (nacional)</h3>
     <div class="chips">{''.join(exam_chips_catalog) or '<span class="badge pend">Rode extrair_exames.py</span>'}</div>
+  </div>
+  <div class="legend">
+    <span class="chip">Catálogo padrão</span>
+    <span class="chip chip-add">Exame adicional</span>
   </div>
   <div class="filters">
     <input type="search" id="q-exames" placeholder="Filtrar por cidade, UF ou exame...">
@@ -529,7 +589,7 @@ def main() -> Path:
   </table>
   </section>
 
-  <footer>Gerado em {generated} a partir de lista_cidades_estados.xlsx, lista_todas_urls.xlsx e lista_exames.json.</footer>
+  <footer>Gerado em {generated} a partir de lista_cidades_estados.xlsx, lista_todas_urls.xlsx, lista_exames.json e importacao especialidades e exames novos.xlsx.</footer>
 </div>
 <script>
 document.querySelectorAll('.tab').forEach(btn => {{
