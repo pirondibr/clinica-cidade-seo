@@ -1368,27 +1368,42 @@ function renderTable(){
 
 function renderAll(){ renderGeral(); renderTable(); renderChart(); highlightCityBlock(); }
 
-document.querySelectorAll(".tab").forEach(t=>{
-  t.addEventListener("click", ()=>{
-    document.querySelectorAll(".tab").forEach(x=>x.classList.remove("active"));
-    t.classList.add("active");
-    const tab=t.dataset.tab;
-    document.getElementById("tab-geral").style.display    = tab==="geral"?"block":"none";
-    document.getElementById("tab-cidades").style.display  = tab==="cidades"?"block":"none";
-    document.getElementById("tab-performance").style.display = tab==="performance"?"block":"none";
-    document.getElementById("tab-tabela").style.display   = tab==="tabela"?"block":"none";
-    document.getElementById("tab-exemplos").style.display = tab==="exemplos"?"block":"none";
-    document.getElementById("tab-popular").style.display  = tab==="popular"?"block":"none";
-    document.getElementById("tab-franquia").style.display = tab==="franquia"?"block":"none";
-    document.getElementById("tab-ia").style.display       = tab==="ia"?"block":"none";
-    document.getElementById("tab-backlinks").style.display = tab==="backlinks"?"block":"none";
-    if(tab==="cidades"){
-      buildCityCharts();
-      highlightCityBlock();
-    }
-    if(tab==="performance") renderCityPerf();
-    if(tab==="geral") renderChart();
+const TAB_IDS = ["geral","cidades","performance","tabela","exemplos","popular","franquia","ia","backlinks"];
+const TAB_ALIASES = {
+  "visao-geral": "geral",
+  "palavras-chave": "tabela",
+  "clinica-popular": "popular"
+};
+function normalizeTab(raw){
+  const k = String(raw||"").replace(/^#/,"").trim().toLowerCase();
+  const mapped = TAB_ALIASES[k] || k;
+  return TAB_IDS.includes(mapped) ? mapped : null;
+}
+function openTab(tab, updateHash){
+  const target = normalizeTab(tab) || "geral";
+  document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active", x.dataset.tab===target));
+  TAB_IDS.forEach(id=>{
+    const el = document.getElementById("tab-"+id);
+    if(el) el.style.display = id===target ? "block" : "none";
   });
+  if(target==="cidades"){
+    buildCityCharts();
+    highlightCityBlock();
+  }
+  if(target==="performance") renderCityPerf();
+  if(target==="geral") renderChart();
+  if(target==="backlinks") renderBacklinks();
+  if(updateHash && window.location.hash !== "#"+target){
+    if(history.replaceState) history.replaceState(null, "", "#"+target);
+    else window.location.hash = target;
+  }
+}
+document.querySelectorAll(".tab").forEach(t=>{
+  t.addEventListener("click", ()=> openTab(t.dataset.tab, true));
+});
+window.addEventListener("hashchange", ()=>{
+  const h = normalizeTab(window.location.hash);
+  if(h) openTab(h, false);
 });
 function syncCity(v){
   currentCity = v || "all";
@@ -1482,6 +1497,8 @@ buildLegend();
 buildCityLegend();
 buildCityPerf();
 renderAll();
+const initialTab = normalizeTab(window.location.hash);
+if(initialTab) openTab(initialTab, false);
 </script>
 </body>
 </html>
